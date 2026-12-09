@@ -16,7 +16,7 @@ class CalibrationFitReport:
     sample_count: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CalibratedBoothScore:
     """Calibrated visit probability and OOD energy verdict for a single booth."""
 

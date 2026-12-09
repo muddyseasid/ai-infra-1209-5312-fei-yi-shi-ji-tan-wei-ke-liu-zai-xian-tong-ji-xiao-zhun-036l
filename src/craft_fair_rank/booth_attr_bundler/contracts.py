@@ -23,7 +23,7 @@ class BoothPayloadDict(TypedDict, total=False):
     is_padding: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BoothProfile:
     """Single intangible heritage craft booth snapshot."""
 
@@ -92,7 +92,7 @@ class BoothProfile:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VisitorStrollContext:
     """Visitor location, weather shelter preference, and ranking cutoff."""
 
@@ -113,7 +113,7 @@ class VisitorStrollContext:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BundledBoothFeature:
     """Normalized per-booth feature tuple isolated from peer/padding slots."""
 
@@ -141,7 +141,7 @@ class BundledBoothFeature:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BundledFeatureBatch:
     """Batch container carrying explicit per-slot validity mask."""
 

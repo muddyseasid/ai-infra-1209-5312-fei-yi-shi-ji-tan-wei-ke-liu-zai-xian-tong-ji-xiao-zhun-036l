@@ -65,6 +65,21 @@ def load_fair_policy(path: str | Path | None = None) -> dict[str, Any]:
             "urgency_weight": 0.30,
             "debias_weight": 0.20,
         },
+        "pipeline": {
+            "invariance_full_check_limit": 64,
+            "bench_booth_count": 4096,
+            "bench_budget_mib": 8.0,
+            "bench_chunk_size": 512,
+        },
+        "batch_dispatch": {
+            "policy_version": "2026.12.batch-mix-v1",
+            "batch_capacity": 8,
+            "min_mix_fill_ratio": 0.75,
+            "same_category_target": 8,
+            "max_wait_minutes": 5.0,
+            "mix_required_categories": 2,
+            "deadline_flush": True,
+        },
     }
 
 
@@ -113,6 +128,40 @@ _DDL_STATEMENTS = (
         created_at TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS batch_dispatch_audit (
+        audit_rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+        decision_id TEXT NOT NULL,
+        decision_type TEXT NOT NULL,
+        action TEXT NOT NULL,
+        reason_code TEXT NOT NULL,
+        policy_version TEXT NOT NULL,
+        batch_capacity INTEGER NOT NULL,
+        fill_ratio REAL NOT NULL,
+        member_order_ids_json TEXT NOT NULL,
+        categories_json TEXT NOT NULL,
+        member_count INTEGER NOT NULL,
+        category_count INTEGER NOT NULL,
+        max_wait_minutes REAL NOT NULL,
+        waited_minutes_max REAL NOT NULL,
+        decision_digest TEXT NOT NULL,
+        decision_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_batch_dispatch_created
+        ON batch_dispatch_audit (created_at);
+    """,
+)
+
+# Columns added to rank_journal after the initial snapshot; applied idempotently
+# so databases created by older revisions still carry acceptance-time provenance.
+_JOURNAL_EXTRA_COLUMNS = (
+    ("edition_version", "INTEGER NOT NULL DEFAULT 0"),
+    ("accepted_at", "TEXT NOT NULL DEFAULT ''"),
+    ("batch_mode", "TEXT NOT NULL DEFAULT 'single'"),
+    ("dispatch_decision_id", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -132,6 +181,15 @@ class FairStateStore:
         with self.transaction() as conn:
             for ddl in _DDL_STATEMENTS:
                 conn.execute(ddl)
+            self._migrate_schema(conn)
+
+    @staticmethod
+    def _migrate_schema(conn: sqlite3.Connection) -> None:
+        """Add acceptance-provenance columns to legacy rank_journal tables."""
+        existing = {str(row["name"]) for row in conn.execute("PRAGMA table_info(rank_journal)").fetchall()}
+        for column, declaration in _JOURNAL_EXTRA_COLUMNS:
+            if column not in existing:
+                conn.execute(f"ALTER TABLE rank_journal ADD COLUMN {column} {declaration}")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

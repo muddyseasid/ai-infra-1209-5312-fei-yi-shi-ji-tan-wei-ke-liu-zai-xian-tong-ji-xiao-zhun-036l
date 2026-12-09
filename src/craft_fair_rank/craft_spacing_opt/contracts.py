@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RankedBoothItem:
     """Single booth slot in the diversified craft fair itinerary."""
 
@@ -32,7 +32,7 @@ class RankedBoothItem:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DeferredBoothEntry:
     """Booth excluded or deferred due to OOD, unreachability, or category quota cap."""
 
@@ -61,11 +61,17 @@ class SpacingRankResult:
     deferred_items: tuple[DeferredBoothEntry, ...]
     window_invariant_ok: bool
     quota_invariant_ok: bool
+    edition_version: int = 0
+    accepted_at: str = ""
+    batch_mode: str = "single"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "edition_id": self.edition_id,
             "edition_digest": self.edition_digest,
+            "edition_version": self.edition_version,
+            "accepted_at": self.accepted_at,
+            "batch_mode": self.batch_mode,
             "sliding_window": self.sliding_window,
             "max_per_craft_in_window": self.max_per_craft_in_window,
             "quota_caps": dict(self.quota_caps),

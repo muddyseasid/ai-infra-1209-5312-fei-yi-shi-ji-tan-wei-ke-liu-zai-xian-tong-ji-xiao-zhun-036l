@@ -51,7 +51,13 @@ def verify_sliding_window_spacing(
 
 
 class CraftSpacingOptimizer:
-    """Greedy constraint-enforced reranker balancing visit score, urgency, and fatigue."""
+    """Greedy constraint-enforced reranker balancing visit score, urgency, and fatigue.
+
+    The selection core is a deterministic linear best-match scan per output slot
+    (key ``(-adjusted_utility, booth_id)``), which is exactly equivalent to
+    materializing and sorting the full feasible list each round while keeping the
+    transient sort footprint bounded to a handful of scalars per round.
+    """
 
     def __init__(
         self,
@@ -78,12 +84,16 @@ class CraftSpacingOptimizer:
         quota_edition: FairQuotaEdition | None,
         top_k: int = 6,
         urgency_scale: float = 1.0,
+        edition_version: int = 0,
+        accepted_at: str = "",
+        batch_mode: str = "single",
     ) -> SpacingRankResult:
         win_size = quota_edition.sliding_window if quota_edition else self.sliding_window
         max_in_win = quota_edition.max_per_craft_in_window if quota_edition else self.max_per_craft_in_window
         quota_caps = dict(quota_edition.allocated_slots) if quota_edition else {}
         edition_id = quota_edition.edition_id if quota_edition else closing_report.edition_id
         edition_digest = quota_edition.edition_digest if quota_edition else "default"
+        pinned_version = int(quota_edition.version) if quota_edition else int(edition_version or 0)
 
         eligible_scores: dict[str, CalibratedBoothScore] = {}
         deferred: list[DeferredBoothEntry] = []
@@ -101,17 +111,24 @@ class CraftSpacingOptimizer:
                 continue
             eligible_scores[sc.booth_id] = sc
 
+        result_kwargs: dict[str, object] = dict(
+            edition_id=edition_id,
+            edition_digest=edition_digest,
+            sliding_window=win_size,
+            max_per_craft_in_window=max_in_win,
+            quota_caps=quota_caps,
+            deferred_items=tuple(deferred),
+            edition_version=pinned_version,
+            accepted_at=accepted_at,
+            batch_mode=batch_mode,
+        )
+
         if not eligible_scores:
             return SpacingRankResult(
-                edition_id=edition_id,
-                edition_digest=edition_digest,
-                sliding_window=win_size,
-                max_per_craft_in_window=max_in_win,
-                quota_caps=quota_caps,
                 ranked_items=(),
-                deferred_items=tuple(deferred),
                 window_invariant_ok=True,
                 quota_invariant_ok=True,
+                **result_kwargs,  # type: ignore[arg-type]
             )
 
         u_mult = float(urgency_scale) if urgency_scale > 0.0 else 1.0
@@ -141,6 +158,9 @@ class CraftSpacingOptimizer:
             )
             for bid in eligible_scores
         }
+        # Rank-normalization intermediates are no longer needed; drop them before
+        # the greedy selection + deferred accumulation at scale.
+        del norm_visit, norm_urgency, norm_debias, raw_visit, raw_urgency, raw_debias
 
         remaining = set(eligible_scores.keys())
         selected: list[RankedBoothItem] = []
@@ -149,22 +169,32 @@ class CraftSpacingOptimizer:
 
         while remaining and len(selected) < target_k:
             recent_cats = [item.craft_category for item in selected[-(win_size - 1) :]] if win_size > 1 else []
-            feasible: list[tuple[float, str, float]] = []
-            for bid in sorted(remaining):
+
+            best_id: str | None = None
+            best_key: tuple[float, str] | None = None
+            best_pen = 0.0
+            best_cat = "unknown"
+
+            for bid in remaining:
                 cat = categories_by_booth.get(bid, "unknown")
                 if quota_caps and cat in quota_caps and cat_counts[cat] >= quota_caps[cat]:
                     continue
                 if win_size > 1 and recent_cats.count(cat) >= max_in_win:
                     continue
                 pen = self.category_penalty if cat in recent_cats else 0.0
-                feasible.append((base_utility[bid] - pen, bid, pen))
+                adjusted = base_utility[bid] - pen
+                # Same ordering key as the previous full-sort implementation:
+                # higher adjusted score first, booth id ascending on ties.
+                key = (-adjusted, bid)
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_id = bid
+                    best_pen = pen
+                    best_cat = cat
 
-            if not feasible:
+            if best_id is None:
                 break
 
-            feasible.sort(key=lambda tup: (-tup[0], tup[1]))
-            best_score, best_id, pen_used = feasible[0]
-            best_cat = categories_by_booth.get(best_id, "unknown")
             remaining.remove(best_id)
             cat_counts[best_cat] += 1
 
@@ -175,11 +205,11 @@ class CraftSpacingOptimizer:
                     booth_id=best_id,
                     craft_category=best_cat,
                     final_rank=len(selected) + 1,
-                    composite_score=round(best_score, 8),
+                    composite_score=round(base_utility[best_id] - best_pen, 8),
                     calibrated_visit_score=round(eligible_scores[best_id].calibrated_prob, 6),
                     closing_urgency_boost=round(c_dec.net_schedule_boost if c_dec else 0.0, 6),
                     debias_fatigue_score=round(f_item.net_debias_score if f_item else 0.5, 6),
-                    window_penalty_applied=round(pen_used, 6),
+                    window_penalty_applied=round(best_pen, 6),
                 )
             )
 
@@ -203,13 +233,8 @@ class CraftSpacingOptimizer:
             else True
         )
         return SpacingRankResult(
-            edition_id=edition_id,
-            edition_digest=edition_digest,
-            sliding_window=win_size,
-            max_per_craft_in_window=max_in_win,
-            quota_caps=quota_caps,
             ranked_items=tuple(selected),
-            deferred_items=tuple(deferred),
             window_invariant_ok=win_ok,
             quota_invariant_ok=quota_ok,
+            **result_kwargs,  # type: ignore[arg-type]
         )

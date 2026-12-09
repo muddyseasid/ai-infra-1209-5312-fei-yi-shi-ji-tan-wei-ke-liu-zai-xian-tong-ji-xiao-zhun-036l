@@ -25,7 +25,7 @@ class BoothExposureRecord:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FatigueDebiasItem:
     """Combined IPS uplift and repeat-exposure fatigue penalty for one booth."""
 

@@ -6,6 +6,7 @@ from typing import Any, Sequence
 
 from ..booth_attr_bundler.contracts import BoothProfile, VisitorStrollContext
 from ..core.fair_state_store import FairStateStore
+from ..fair_quota_registry.contracts import FairQuotaEdition
 from ..fair_quota_registry.service import FairQuotaRegistryService
 from .contracts import BoothScheduleRule, ClosingWindowReport
 from .urgency_curve import ClosingWindowEvaluator
@@ -36,9 +37,14 @@ class ClosingWindowBoostService:
         context: VisitorStrollContext,
         fair_date: str | None = None,
         custom_rules: Sequence[BoothScheduleRule] | None = None,
+        edition: FairQuotaEdition | None = None,
     ) -> ClosingWindowReport:
-        active = self.quota_registry.get_active_edition(fair_date=fair_date)
-        edition_id = active.edition_id if active is not None else "DEFAULT-SCHEDULE"
+        if edition is not None:
+            # Pinned acceptance-time snapshot: never re-resolve mid-request.
+            edition_id = edition.edition_id
+        else:
+            active = self.quota_registry.get_active_edition(fair_date=fair_date)
+            edition_id = active.edition_id if active is not None else "DEFAULT-SCHEDULE"
         return self.evaluator.evaluate(
             edition_id=edition_id,
             booths=booths,

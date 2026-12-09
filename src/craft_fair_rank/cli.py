@@ -12,6 +12,7 @@ from typing import Any
 from .core.fair_state_store import QuotaVersionConflict, load_fair_policy
 from .fair_quota_registry.quota_allocator import hamilton_apportion
 from .market_rank_journal.service import MarketRankJournalService
+from .verification import run_batch_mix_demo, run_bench, run_fault_replay
 from .visit_score_calib.logit_calibrator import logsumexp_shifted, softmax_shifted
 
 
@@ -143,31 +144,105 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="craft_fair_rank", description="Intangible heritage craft fair reranker CLI")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo", help="Run standard craft fair ranking and calibration workflow")
+    sub.add_parser("run", help="Alias for demo (local probe entry)")
     sub.add_parser("degraded", help="Run degraded OOD, CAS conflict, and Hamilton conservation tests")
 
     p_rank = sub.add_parser("rank", help="Execute craft fair booth reranking")
     p_rank.add_argument("--top-k", type=int, default=6)
     p_rank.add_argument("--raining", action="store_true")
     p_rank.add_argument("--pad-to", type=int, default=None)
+    p_rank.add_argument("--batch-size", type=int, default=None,
+                       help="process booths in fixed chunks; merged ranking stays batch-invariant")
 
     p_quota = sub.add_parser("quota-alloc", help="Run Hamilton largest-remainder slot allocation")
     p_quota.add_argument("--total-slots", type=int, default=7)
 
+    p_bench = sub.add_parser("bench", help="4096 booths + equal padding memory/time and batch-equivalence bench")
+    p_bench.add_argument("--booths", type=int, default=4096)
+    p_bench.add_argument("--padding", type=int, default=4096)
+    p_bench.add_argument("--batch-size", type=int, default=512)
+    p_bench.add_argument("--budget-mib", type=float, default=8.0)
+    p_bench.add_argument("--db-path", default=None)
+
+    p_fuzz = sub.add_parser("fuzz", help="Randomized batch equivalence + concurrency rollback fault replay")
+    p_fuzz.add_argument("--seed", type=int, default=20261209)
+    p_fuzz.add_argument("--cases", type=int, default=60)
+    p_fuzz.add_argument("--rank-threads", type=int, default=8)
+    p_fuzz.add_argument("--ranks-per-thread", type=int, default=12)
+    p_fuzz.add_argument("--publisher-threads", type=int, default=4)
+    p_fuzz.add_argument("--ops-per-thread", type=int, default=24)
+    p_fuzz.add_argument("--db-path", default=None)
+    # RUNNING.md documents the adversarial entry as fuzz/fault-replay.
+    sub.add_parser("fault-replay", help="Alias for fuzz: concurrency/rollback and batch equivalence replay")
+    p_mix = sub.add_parser("batch-mix", help="Show deterministic mixed-batch decision scenarios with WAL audit")
+    p_mix.add_argument("--db-path", default=None)
+
     args = parser.parse_args(argv)
     db_override = os.environ.get("CRAFT_FAIR_DB_PATH")
-    if args.command == "demo":
+    if args.command in ("demo", "run"):
         payload = run_demo(db_override)
+        ok = True
     elif args.command == "degraded":
         payload = run_degraded(db_override)
+        ok = True
     elif args.command == "rank":
-        payload = run_rank_command(args.top_k, args.raining, args.pad_to)
+        if args.batch_size is not None:
+            sdir = _sample_dir()
+            booths_data = _read_json(sdir / "craft_fair_booths.json")
+            sched_data = _read_json(sdir / "craft_quota_schedule.json")
+            with tempfile.TemporaryDirectory() as tmpdir:
+                svc = MarketRankJournalService(db_path=str(Path(tmpdir) / "rank_cli_chunk.db"))
+                try:
+                    svc.seed_quota_editions(sched_data["quota_editions"])
+                    ctx = dict(booths_data["visitor_context"])
+                    ctx["top_k"] = args.top_k
+                    ctx["raining"] = args.raining
+                    payload = svc.rank_itinerary(
+                        booth_rows=booths_data["booths"],
+                        context_payload=ctx,
+                        exposure_rows=booths_data["exposure_history"],
+                        pad_to_batch=args.pad_to,
+                        batch_size=args.batch_size,
+                    ).to_dict()
+                finally:
+                    svc.close()
+        else:
+            payload = run_rank_command(args.top_k, args.raining, args.pad_to)
+        ok = True
     elif args.command == "quota-alloc":
         payload = run_quota_alloc(args.total_slots)
+        ok = True
+    elif args.command == "bench":
+        payload = run_bench(
+            booth_count=args.booths,
+            padding_count=args.padding,
+            batch_size=args.batch_size,
+            budget_mib=args.budget_mib,
+            db_path=args.db_path or db_override,
+        )
+        ok = bool(payload.get("ok"))
+    elif args.command in ("fuzz", "fault-replay"):
+        if args.command == "fault-replay":
+            payload = run_fault_replay()
+        else:
+            payload = run_fault_replay(
+                seed=args.seed,
+                equivalence_cases=args.cases,
+                rank_threads=args.rank_threads,
+                ranks_per_thread=args.ranks_per_thread,
+                publisher_threads=args.publisher_threads,
+                publish_ops_per_thread=args.ops_per_thread,
+                db_path=args.db_path or db_override,
+            )
+        ok = bool(payload.get("ok"))
+    elif args.command == "batch-mix":
+        payload = run_batch_mix_demo(db_path=args.db_path or db_override)
+        ok = payload.get("audit_rows", 0) > 0
     else:
         parser.error(f"Unknown command: {args.command}")
         return 2
     print(json.dumps(payload, ensure_ascii=False, indent=2))
-    return 0
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

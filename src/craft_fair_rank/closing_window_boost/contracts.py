@@ -29,7 +29,7 @@ class BoothScheduleRule:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ClosingDecision:
     """Per-booth reachability verdict, sigmoid urgency boost, and rule conflict trace."""
 

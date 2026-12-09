@@ -39,6 +39,9 @@ class ItineraryJournalEntry:
     batch_invariant: bool
     metrics: MarketRankMetrics
     created_at: str
+    edition_version: int = 0
+    accepted_at: str = ""
+    batch_mode: str = "single"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +49,9 @@ class ItineraryJournalEntry:
             "visitor_id": self.visitor_id,
             "edition_id": self.edition_id,
             "edition_digest": self.edition_digest,
+            "edition_version": self.edition_version,
+            "accepted_at": self.accepted_at,
+            "batch_mode": self.batch_mode,
             "quota_conserved": self.quota_conserved,
             "window_valid": self.window_valid,
             "batch_invariant": self.batch_invariant,
@@ -70,6 +76,10 @@ class MarketRankResult:
     ranked_items: tuple[dict[str, Any], ...]
     deferred_items: tuple[dict[str, Any], ...]
     ood_rejected_ids: tuple[str, ...]
+    edition_version: int = 0
+    accepted_at: str = ""
+    batch_mode: str = "single"
+    batch_invariance_mode: str = "full"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -77,6 +87,10 @@ class MarketRankResult:
             "visitor_id": self.visitor_id,
             "edition_id": self.edition_id,
             "edition_digest": self.edition_digest,
+            "edition_version": self.edition_version,
+            "accepted_at": self.accepted_at,
+            "batch_mode": self.batch_mode,
+            "batch_invariance_mode": self.batch_invariance_mode,
             "quota_conserved": self.quota_conserved,
             "window_valid": self.window_valid,
             "batch_invariant": self.batch_invariant,

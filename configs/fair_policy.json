@@ -25,5 +25,20 @@
     "visit_weight": 0.50,
     "urgency_weight": 0.30,
     "debias_weight": 0.20
+  },
+  "pipeline": {
+    "invariance_full_check_limit": 64,
+    "bench_booth_count": 4096,
+    "bench_budget_mib": 8.0,
+    "bench_chunk_size": 512
+  },
+  "batch_dispatch": {
+    "policy_version": "2026.12.batch-mix-v1",
+    "batch_capacity": 8,
+    "min_mix_fill_ratio": 0.75,
+    "same_category_target": 8,
+    "max_wait_minutes": 5.0,
+    "mix_required_categories": 2,
+    "deadline_flush": true
   }
 }

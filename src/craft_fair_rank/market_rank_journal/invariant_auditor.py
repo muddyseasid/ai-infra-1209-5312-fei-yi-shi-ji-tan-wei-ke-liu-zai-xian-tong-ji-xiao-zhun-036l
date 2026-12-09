@@ -76,12 +76,14 @@ class RankInvariantAuditor:
         relevant_booth_ids: Sequence[str],
         batch_invariant: bool,
         quota_conserved: bool,
+        dispatch_decision_id: str = "",
     ) -> ItineraryJournalEntry:
         ranked_ids = [item.booth_id for item in spacing_result.ranked_items]
         ranked_cats = [item.craft_category for item in spacing_result.ranked_items]
         metrics = compute_safe_itinerary_metrics(ranked_ids, ranked_cats, relevant_booth_ids)
 
         now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        accepted_at = spacing_result.accepted_at or now_iso
         digest_seed = f"{visitor_id}:{spacing_result.edition_id}:{spacing_result.edition_digest}:{','.join(ranked_ids)}:{now_iso}"
         journal_id = "JRN-" + hashlib.sha256(digest_seed.encode("utf-8")).hexdigest()[:12].upper()
 
@@ -91,8 +93,9 @@ class RankInvariantAuditor:
                 INSERT INTO rank_journal (
                     journal_id, visitor_id, edition_id, edition_digest,
                     quota_conserved, window_valid, batch_invariant,
-                    metrics_json, itinerary_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    metrics_json, itinerary_json, created_at,
+                    edition_version, accepted_at, batch_mode, dispatch_decision_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     journal_id,
@@ -105,6 +108,10 @@ class RankInvariantAuditor:
                     json.dumps(metrics.to_dict(), sort_keys=True, ensure_ascii=False),
                     json.dumps(spacing_result.to_dict(), sort_keys=True, ensure_ascii=False),
                     now_iso,
+                    int(spacing_result.edition_version),
+                    accepted_at,
+                    spacing_result.batch_mode or "single",
+                    dispatch_decision_id,
                 ),
             )
 
@@ -118,6 +125,9 @@ class RankInvariantAuditor:
             batch_invariant=batch_invariant,
             metrics=metrics,
             created_at=now_iso,
+            edition_version=int(spacing_result.edition_version),
+            accepted_at=accepted_at,
+            batch_mode=spacing_result.batch_mode or "single",
         )
 
     def fetch_entries(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -126,7 +136,8 @@ class RankInvariantAuditor:
                 """
                 SELECT journal_id, visitor_id, edition_id, edition_digest,
                        quota_conserved, window_valid, batch_invariant,
-                       metrics_json, created_at
+                       metrics_json, created_at,
+                       edition_version, accepted_at, batch_mode, dispatch_decision_id
                   FROM rank_journal
                  ORDER BY rowid DESC
                  LIMIT ?
@@ -139,6 +150,10 @@ class RankInvariantAuditor:
                 "visitor_id": str(r["visitor_id"]),
                 "edition_id": str(r["edition_id"]),
                 "edition_digest": str(r["edition_digest"]),
+                "edition_version": int(r["edition_version"]),
+                "accepted_at": str(r["accepted_at"]),
+                "batch_mode": str(r["batch_mode"]),
+                "dispatch_decision_id": str(r["dispatch_decision_id"] or ""),
                 "quota_conserved": bool(r["quota_conserved"]),
                 "window_valid": bool(r["window_valid"]),
                 "batch_invariant": bool(r["batch_invariant"]),
@@ -147,3 +162,29 @@ class RankInvariantAuditor:
             }
             for r in rows
         ]
+
+    def fetch_entry_detail(self, journal_id: str) -> dict[str, Any] | None:
+        """Return one audit row including the full serialized itinerary (list↔audit对账)."""
+        with self.store.readonly() as conn:
+            row = conn.execute(
+                "SELECT * FROM rank_journal WHERE journal_id = ?",
+                (str(journal_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "journal_id": str(row["journal_id"]),
+            "visitor_id": str(row["visitor_id"]),
+            "edition_id": str(row["edition_id"]),
+            "edition_digest": str(row["edition_digest"]),
+            "edition_version": int(row["edition_version"]),
+            "accepted_at": str(row["accepted_at"]),
+            "batch_mode": str(row["batch_mode"]),
+            "dispatch_decision_id": str(row["dispatch_decision_id"] or ""),
+            "quota_conserved": bool(row["quota_conserved"]),
+            "window_valid": bool(row["window_valid"]),
+            "batch_invariant": bool(row["batch_invariant"]),
+            "metrics": json.loads(str(row["metrics_json"])),
+            "itinerary": json.loads(str(row["itinerary_json"])),
+            "created_at": str(row["created_at"]),
+        }

@@ -10,7 +10,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from .booth_attr_bundler.contracts import BoothProfile, VisitorStrollContext
 from .core.fair_state_store import QuotaVersionConflict, load_fair_policy
@@ -21,10 +21,15 @@ CRAFT_ROUTES = [
     {"method": "GET", "path": "/routes", "summary": "Registered craft fair ranking routes"},
     {"method": "GET", "path": "/api/quotas/editions", "summary": "List craft category quota editions"},
     {"method": "GET", "path": "/api/journal/entries", "summary": "Fetch recent ranking invariant journal records"},
+    {"method": "GET", "path": "/api/journal/entries/<journal_id>", "summary": "Fetch one audit row with full itinerary"},
+    {"method": "GET", "path": "/api/batch/decisions", "summary": "Fetch mixed-batch dispatch decision audit records"},
     {"method": "POST", "path": "/api/quotas/register", "summary": "Register quota edition with Hamilton conservation"},
     {"method": "POST", "path": "/api/quotas/promote", "summary": "Promote quota edition with CAS version lock"},
     {"method": "POST", "path": "/api/calib/score", "summary": "Temperature-calibrated booth scoring and OOD check"},
     {"method": "POST", "path": "/api/rank", "summary": "Run full craft spacing, urgency, and fatigue reranking"},
+    {"method": "POST", "path": "/api/batch/decide", "summary": "Decide whether to mix categories into one guide batch and audit it"},
+    {"method": "POST", "path": "/api/batch/enqueue", "summary": "Enqueue guide orders into the stateful dispatch queue"},
+    {"method": "POST", "path": "/api/batch/tick", "summary": "Evaluate the dispatch queue and issue/hold the next batch"},
 ]
 
 
@@ -86,6 +91,22 @@ class CraftFairHandler(BaseHTTPRequestHandler):
         if path == "/api/journal/entries":
             self._reply(HTTPStatus.OK, {"entries": srv.service.list_journal_entries()})
             return
+        if path.startswith("/api/journal/entries/"):
+            journal_id = path[len("/api/journal/entries/") :].strip("/")
+            detail = srv.service.get_journal_entry(journal_id)
+            if detail is None:
+                self._reply(HTTPStatus.NOT_FOUND, {"error": "JOURNAL_NOT_FOUND", "journal_id": journal_id})
+            else:
+                self._reply(HTTPStatus.OK, {"entry": detail})
+            return
+        if path == "/api/batch/decisions":
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                limit = int(query.get("limit", ["50"])[0])
+            except (ValueError, IndexError):
+                limit = 50
+            self._reply(HTTPStatus.OK, {"decisions": srv.service.list_batch_decisions(limit=limit)})
+            return
         self._reply(HTTPStatus.NOT_FOUND, {"error": "NOT_FOUND", "path": path})
 
     def do_POST(self) -> None:
@@ -127,6 +148,7 @@ class CraftFairHandler(BaseHTTPRequestHandler):
                 booths = body.get("booths", srv.default_booths)
                 ctx = body.get("visitor_context", srv.default_context)
                 history = body.get("exposure_history", srv.default_history)
+                verify = body.get("verify_batch_invariance")
                 res = srv.service.rank_itinerary(
                     booth_rows=booths,
                     context_payload=ctx,
@@ -135,8 +157,53 @@ class CraftFairHandler(BaseHTTPRequestHandler):
                     urgency_scale=float(body.get("urgency_scale", 1.0)),
                     temperature_override=body.get("temperature"),
                     fair_date=body.get("fair_date"),
+                    batch_size=body.get("batch_size"),
+                    verify_batch_invariance=None if verify is None else bool(verify),
+                    dispatch_decision_id=str(body.get("dispatch_decision_id", "") or ""),
                 )
                 self._reply(HTTPStatus.OK, res.to_dict())
+                return
+
+            if path == "/api/batch/decide":
+                orders = body.get("orders")
+                if not isinstance(orders, list) or not orders:
+                    self._reply(HTTPStatus.BAD_REQUEST, {"error": "BAD_REQUEST", "detail": "orders must be a non-empty list"})
+                    return
+                now_value = body.get("now")
+                overrides = body.get("policy_overrides") if isinstance(body.get("policy_overrides"), dict) else None
+                decision = srv.service.batch_dispatch.decide_and_record(
+                    orders,
+                    now=float(now_value) if now_value is not None else None,
+                    overrides=overrides,
+                )
+                self._reply(HTTPStatus.OK, {"decision": decision.to_dict()})
+                return
+
+            if path == "/api/batch/enqueue":
+                orders = body.get("orders")
+                if not isinstance(orders, list) or not orders:
+                    self._reply(HTTPStatus.BAD_REQUEST, {"error": "BAD_REQUEST", "detail": "orders must be a non-empty list"})
+                    return
+                enqueued = srv.service.batch_dispatch.enqueue(orders)
+                self._reply(
+                    HTTPStatus.OK,
+                    {"enqueued": enqueued, "pending_count": srv.service.batch_dispatch.pending_count()},
+                )
+                return
+
+            if path == "/api/batch/tick":
+                now_value = body.get("now")
+                decision = srv.service.batch_dispatch.tick(
+                    now=float(now_value) if now_value is not None else None,
+                    record=bool(body.get("record", True)),
+                )
+                self._reply(
+                    HTTPStatus.OK,
+                    {
+                        "decision": None if decision is None else decision.to_dict(),
+                        "pending_count": srv.service.batch_dispatch.pending_count(),
+                    },
+                )
                 return
 
             self._reply(HTTPStatus.NOT_FOUND, {"error": "NOT_FOUND", "path": path})
