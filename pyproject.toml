@@ -1,0 +1,13 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "craft_fair_rank"
+version = "0.1.0"
+description = "Intangible cultural heritage craft fair booth fine-ranking and category-spacing reranker"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+craft-fair-rank = "craft_fair_rank.cli:main"

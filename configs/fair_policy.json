@@ -1,0 +1,29 @@
+{
+  "policy_version": "2026.12.fair-v1",
+  "calibration": {
+    "default_temperature": 1.25,
+    "temp_grid": [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0],
+    "ood_energy_cutoff": -1.2,
+    "min_confidence": 0.18
+  },
+  "closing_urgency": {
+    "midpoint_min": 45.0,
+    "steepness": 0.10,
+    "max_uplift": 0.35,
+    "min_browse_buffer_min": 10.0
+  },
+  "fatigue": {
+    "decay_rate": 0.28,
+    "ips_floor": 0.08,
+    "max_ips_boost": 2.4
+  },
+  "spacing": {
+    "sliding_window": 3,
+    "max_per_craft_in_window": 1,
+    "default_top_k": 8,
+    "category_penalty": 0.45,
+    "visit_weight": 0.50,
+    "urgency_weight": 0.30,
+    "debias_weight": 0.20
+  }
+}

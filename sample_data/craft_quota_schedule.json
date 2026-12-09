@@ -1,0 +1,46 @@
+{
+  "quota_editions": [
+    {
+      "edition_id": "FAIR-QUOTA-DAY-V1",
+      "fair_date": "2026-12-12",
+      "status": "ACTIVE",
+      "version": 1,
+      "total_slots": 6,
+      "sliding_window": 3,
+      "max_per_craft_in_window": 1,
+      "category_weights": {
+        "ceramic": 0.28,
+        "lacquer": 0.22,
+        "tie_dye": 0.16,
+        "paper_cut": 0.14,
+        "bamboo_weave": 0.10,
+        "shadow_puppet": 0.10
+      }
+    },
+    {
+      "edition_id": "FAIR-QUOTA-EVE-V2",
+      "fair_date": "2026-12-12",
+      "status": "STAGED",
+      "version": 1,
+      "total_slots": 6,
+      "sliding_window": 3,
+      "max_per_craft_in_window": 1,
+      "category_weights": {
+        "ceramic": 0.18,
+        "lacquer": 0.25,
+        "tie_dye": 0.17,
+        "paper_cut": 0.15,
+        "bamboo_weave": 0.12,
+        "shadow_puppet": 0.13
+      }
+    }
+  ],
+  "calibration_samples": [
+    {"logits": [2.9, 0.2, -0.8], "label": 1},
+    {"logits": [2.4, 0.4, -0.5], "label": 1},
+    {"logits": [0.9, 0.7, 0.6], "label": 0},
+    {"logits": [1.2, 0.8, 0.4], "label": 0},
+    {"logits": [2.1, 0.3, -0.6], "label": 1},
+    {"logits": [0.5, 0.4, 0.3], "label": 0}
+  ]
+}
